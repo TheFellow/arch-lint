@@ -139,6 +139,58 @@ Since v0.0.13 (commit `7476878`), arch-lint also ships as a `go/analysis` Analyz
 Version v0.0.12 (`f31600a`) predates this integration and has neither the
 singlechecker nor the golangci-lint module plugin.
 
+### Project-defined vet check (Go 1.28 experiment)
+
+Use `go.vet` to run arch-lint during `go test`. Put an analyzer declaration
+in an importable package beside your rules file so that Go tracks changes to
+the rules in its analysis cache. For example, in the root of the
+`example.com/myproject` module, add `archlint_vet.go`:
+
+```go
+//go:build goexperiment.vetfiles
+
+package myproject
+
+import (
+	_ "embed"
+
+	archlint "github.com/TheFellow/arch-lint/pkg/analysis"
+	"golang.org/x/tools/go/analysis"
+)
+
+//go:embed .arch-lint.yaml
+var architectureRules []byte
+
+var Architecture = newArchitectureAnalyzer()
+
+func newArchitectureAnalyzer() *analysis.Analyzer {
+	analyzer, err := archlint.New(architectureRules)
+	if err != nil {
+		panic(err)
+	}
+	return analyzer
+}
+```
+
+Add a `go.vet` file at the module root. Use the import path of the package
+that declares `Architecture`:
+
+```text
+enable ./... example.com/myproject.Architecture
+```
+
+With a Go 1.28 toolchain and a dependency on an arch-lint version that
+provides `New`, run:
+
+```sh
+GOEXPERIMENT=vetfiles go mod tidy
+GOEXPERIMENT=vetfiles go test ./...
+```
+
+`go test` reports violations at the import line and exits nonzero.
+`GOEXPERIMENT=vetfiles go test -vet=archlint -run '^$' ./...` runs the
+architecture check without running test functions.
+
 ### Standalone Singlechecker
 
 Build and run the singlechecker binary:
@@ -198,7 +250,7 @@ The plugin exposes the same Analyzer that the singlechecker uses, so behavior is
 
 ### Prerequisites
 
-- Go 1.23 or later
+- Go 1.26 or later
 
 ### Running Tests
 

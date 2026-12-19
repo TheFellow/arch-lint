@@ -13,10 +13,31 @@ import (
 	"github.com/bmatcuk/doublestar/v4"
 )
 
-var Analyzer = &analysis.Analyzer{
-	Name: "archlint",
-	Doc:  "enforces architectural import boundaries via configurable rules",
-	Run:  run,
+var Analyzer = newAnalyzer(run)
+
+// New constructs an analyzer with YAML rules provided by the caller.
+// The analysis driver must provide the analyzed package's module metadata.
+func New(rules []byte) (*analysis.Analyzer, error) {
+	cfg, err := config.Parse(rules)
+	if err != nil {
+		return nil, err
+	}
+
+	return newAnalyzer(func(pass *analysis.Pass) (any, error) {
+		if pass.Module == nil || pass.Module.Path == "" {
+			return nil, fmt.Errorf("arch-lint: missing module metadata for %s", pass.Pkg.Path())
+		}
+		checkPackage(pass, cfg, pass.Module.Path)
+		return nil, nil
+	}), nil
+}
+
+func newAnalyzer(run func(*analysis.Pass) (any, error)) *analysis.Analyzer {
+	return &analysis.Analyzer{
+		Name: "archlint",
+		Doc:  "enforces architectural import boundaries via configurable rules",
+		Run:  run,
+	}
 }
 
 func init() {
@@ -33,11 +54,15 @@ func run(pass *analysis.Pass) (interface{}, error) {
 		return nil, err
 	}
 
-	modulePath := resolveModulePath(pass)
+	checkPackage(pass, cfg, resolveModulePath(pass))
+	return nil, nil
+}
+
+func checkPackage(pass *analysis.Pass, cfg *config.Config, modulePath string) {
 	currentPkg := strings.TrimPrefix(pass.Pkg.Path(), modulePath+"/")
 
 	if !cfg.IncludeTests && isTestPackage(pass) {
-		return nil, nil
+		return
 	}
 
 	for _, spec := range cfg.Specs {
@@ -46,6 +71,9 @@ func run(pass *analysis.Pass) (interface{}, error) {
 		}
 
 		for _, file := range pass.Files {
+			if !cfg.IncludeTests && strings.HasSuffix(pass.Fset.PositionFor(file.FileStart, false).Filename, "_test.go") {
+				continue
+			}
 			for _, imp := range file.Imports {
 				importPath := strings.Trim(imp.Path.Value, `"`)
 				importedPkg := strings.TrimPrefix(importPath, modulePath+"/")
@@ -56,8 +84,6 @@ func run(pass *analysis.Pass) (interface{}, error) {
 			}
 		}
 	}
-
-	return nil, nil
 }
 
 func matchesInclude(spec config.Spec, pkg string) bool {
