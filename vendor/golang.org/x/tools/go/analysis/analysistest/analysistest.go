@@ -8,6 +8,7 @@ package analysistest
 import (
 	"bytes"
 	"fmt"
+	"go/ast"
 	"go/format"
 	"go/token"
 	"go/types"
@@ -28,6 +29,7 @@ import (
 	"golang.org/x/tools/go/analysis/checker"
 	"golang.org/x/tools/go/analysis/internal"
 	"golang.org/x/tools/go/packages"
+	"golang.org/x/tools/internal/analysis/driverutil"
 	"golang.org/x/tools/internal/diff"
 	"golang.org/x/tools/internal/testenv"
 	"golang.org/x/tools/txtar"
@@ -148,13 +150,16 @@ func RunWithSuggestedFixes(t Testing, dir string, a *analysis.Analyzer, patterns
 	inTools := false
 	{
 		var pcs [1]uintptr
-		n := runtime.Callers(1, pcs[:])
+		n := runtime.Callers(2, pcs[:]) // skip Callers and RunWithSuggestedFixes
 		frames := runtime.CallersFrames(pcs[:n])
 		fr, _ := frames.Next()
-		if fr.Func != nil && strings.HasPrefix(fr.Func.Name(), "golang.org/x/tools/") {
+		// Use Function, not Func, which is nil if the caller was inlined.
+		if strings.HasPrefix(fr.Function, "golang.org/x/tools/") {
 			inTools = true
 		}
 	}
+
+	generated := make(map[*token.File]bool)
 
 	// Process each result (package) separately, matching up the suggested
 	// fixes into a diff, which we will compare to the .golden file.  We have
@@ -169,6 +174,16 @@ func RunWithSuggestedFixes(t Testing, dir string, a *analysis.Analyzer, patterns
 	for _, result := range results {
 		act := result.Action
 
+		// Compute set of generated files.
+		for _, file := range internal.ActionPass(act).Files {
+			// Memoize, since there may be many actions
+			// for the same package (list of files).
+			tokFile := act.Package.Fset.File(file.Pos())
+			if _, seen := generated[tokFile]; !seen {
+				generated[tokFile] = ast.IsGenerated(file)
+			}
+		}
+
 		// For each fix, split its edits by file and convert to diff form.
 		var (
 			// fixEdits: message -> fixes -> filename -> edits
@@ -181,10 +196,19 @@ func RunWithSuggestedFixes(t Testing, dir string, a *analysis.Analyzer, patterns
 		)
 		for _, diag := range act.Diagnostics {
 			// Fixes are validated upon creation in Pass.Report.
+		fixloop:
 			for _, fix := range diag.SuggestedFixes {
 				// Assert that lazy fixes have a Category (#65578, #65087).
 				if inTools && len(fix.TextEdits) == 0 && diag.Category == "" {
-					t.Errorf("missing Diagnostic.Category for SuggestedFix without TextEdits (gopls requires the category for the name of the fix command")
+					t.Errorf("missing Diagnostic.Category for SuggestedFix without TextEdits (gopls requires the category for the name of the fix command)")
+				}
+
+				// Skip any fix that edits a generated file.
+				for _, edit := range fix.TextEdits {
+					file := act.Package.Fset.File(edit.Pos)
+					if generated[file] {
+						continue fixloop
+					}
 				}
 
 				// Convert edits to diff form.
@@ -226,7 +250,7 @@ func RunWithSuggestedFixes(t Testing, dir string, a *analysis.Analyzer, patterns
 			// check checks that the accumulated edits applied
 			// to the original content yield the wanted content.
 			check := func(prefix string, accumulated []diff.Edit, want []byte) {
-				if err := applyDiffsAndCompare(filename, content, want, accumulated); err != nil {
+				if err := applyDiffsAndCompare(result.Pass.Pkg, filename, content, want, accumulated); err != nil {
 					t.Errorf("%s: %s", prefix, err)
 				}
 			}
@@ -281,7 +305,7 @@ func RunWithSuggestedFixes(t Testing, dir string, a *analysis.Analyzer, patterns
 
 // applyDiffsAndCompare applies edits to original and compares the results against
 // want after formatting both. fileName is use solely for error reporting.
-func applyDiffsAndCompare(filename string, original, want []byte, edits []diff.Edit) error {
+func applyDiffsAndCompare(pkg *types.Package, filename string, original, want []byte, edits []diff.Edit) error {
 	// Relativize filename, for tidier errors.
 	if cwd, err := os.Getwd(); err == nil {
 		if rel, err := filepath.Rel(cwd, filename); err == nil {
@@ -296,7 +320,7 @@ func applyDiffsAndCompare(filename string, original, want []byte, edits []diff.E
 	if err != nil {
 		return fmt.Errorf("%s: error applying fixes: %v (see possible explanations at RunWithSuggestedFixes)", filename, err)
 	}
-	fixed, err := format.Source(fixedBytes)
+	fixed, err := driverutil.FormatSourceRemoveImports(pkg, fixedBytes)
 	if err != nil {
 		return fmt.Errorf("%s: error formatting resulting source: %v\n%s", filename, err, fixedBytes)
 	}
@@ -344,6 +368,20 @@ func applyDiffsAndCompare(filename string, original, want []byte, edits []diff.E
 // If the directory contains a go.mod file, Run treats it as the root of the
 // Go module in which to work. Otherwise, Run treats it as the root of a
 // GOPATH-style tree, with package contained in the src subdirectory.
+//
+// The effective Go version of each file (see [types.Info.FileVersions])
+// is determined as it is by the go command: in module mode, by the "go"
+// directive of the go.mod file; in GOPATH mode, by the version of the go
+// command itself. In either case, a "//go:build go1.N" constraint may
+// override the version of an individual file (and the go command omits
+// files whose constraints it does not satisfy).
+//
+// Consequently, in GOPATH mode, the version of each file depends on the
+// toolchain used to run the test. Tests of analyzers whose behavior
+// depends on the Go version should state the version explicitly, using
+// a go.mod file or a build constraint, so that the results do not vary
+// across toolchains. A test of behavior that requires Go 1.N or later
+// cannot be run by an older go command, and should be skipped.
 //
 // An expectation of a Diagnostic is specified by a string literal
 // containing a regular expression that must match the diagnostic
@@ -396,7 +434,7 @@ func Run(t Testing, dir string, a *analysis.Analyzer, patterns ...string) []*Res
 		})
 	}
 
-	res, err := checker.Analyze([]*analysis.Analyzer{a}, pkgs, nil)
+	res, err := checker.Analyze([]*analysis.Analyzer{a}, pkgs, &checker.Options{SanityCheck: true})
 	if err != nil {
 		t.Errorf("Analyze: %v", err)
 		return nil
@@ -425,7 +463,7 @@ func Run(t Testing, dir string, a *analysis.Analyzer, patterns ...string) []*Res
 
 		// Construct the legacy result.
 		results = append(results, &Result{
-			Pass:        internal.Pass(act),
+			Pass:        internal.ActionPass(act), // may be nil
 			Diagnostics: act.Diagnostics,
 			Facts:       facts,
 			Result:      act.Result,
@@ -448,12 +486,12 @@ func Run(t Testing, dir string, a *analysis.Analyzer, patterns ...string) []*Res
 type Result struct {
 	Action *checker.Action
 
-	// legacy fields
+	// legacy fields (do not use)
 	Facts       map[types.Object][]analysis.Fact // nil key => package fact
-	Pass        *analysis.Pass
-	Diagnostics []analysis.Diagnostic // see Action.Diagnostics
-	Result      any                   // see Action.Result
-	Err         error                 // see Action.Err
+	Pass        *analysis.Pass                   // nil => action not executed
+	Diagnostics []analysis.Diagnostic            // see Action.Diagnostics
+	Result      any                              // see Action.Result
+	Err         error                            // see Action.Err
 }
 
 // loadPackages uses go/packages to load a specified packages (from source, with
@@ -574,11 +612,12 @@ func check(t Testing, gopath string, act *checker.Action) {
 	// TODO(adonovan): we may need to handle //line directives.
 	files := act.Package.OtherFiles
 
-	// Hack: these two analyzers need to extract expectations from
-	// all configurations, so include the files are are usually
+	// Hack: these analyzers need to extract expectations from
+	// all configurations, so include the files are usually
 	// ignored. (This was previously a hack in the respective
 	// analyzers' tests.)
-	if act.Analyzer.Name == "buildtag" || act.Analyzer.Name == "directive" {
+	switch act.Analyzer.Name {
+	case "buildtag", "directive", "plusbuild":
 		files = slices.Concat(files, act.Package.IgnoredFiles)
 	}
 
@@ -590,7 +629,7 @@ func check(t Testing, gopath string, act *checker.Action) {
 		}
 		filename := sanitize(gopath, filename)
 		linenum := 0
-		for _, line := range strings.Split(string(data), "\n") {
+		for line := range strings.SplitSeq(string(data), "\n") {
 			linenum++
 
 			// Hack: treat a comment of the form "//...// want..."
