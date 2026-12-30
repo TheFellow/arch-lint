@@ -190,7 +190,12 @@ linters:
 ./custom-gcl run ./...
 ```
 
-The plugin exposes the same Analyzer that the singlechecker uses, so behavior is identical.
+The plugin looks for `.arch-lint.yml` in the working directory and its parents.
+It applies that one file to all packages in the run. To share an existing CLI
+configuration such as `arch-lint -config=.arch-lint.yaml`, set
+`linters.settings.custom.archlint.settings.config` to `.arch-lint.yaml`.
+Relative paths start at the working directory. Editing the rules takes effect
+on the next run, including when golangci-lint reuses its cache.
 
 ## Development
 
@@ -203,6 +208,10 @@ The plugin exposes the same Analyzer that the singlechecker uses, so behavior is
 ```
 go test ./...
 ```
+
+Run `go test -tags=integration -count=1 ./plugin -run TestRulesCache` to test the standalone CLI and the
+module plugin together. This requires `golangci-lint custom` on PATH and a Go
+toolchain capable of building golangci-lint v2.16.0.
 
 ## Contributing
 

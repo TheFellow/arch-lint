@@ -1,6 +1,8 @@
 package archlint_test
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	_ "github.com/TheFellow/arch-lint/plugin"
@@ -12,7 +14,16 @@ func TestModulePluginRegistration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plugin, err := newPlugin(nil)
+	path := filepath.Join(t.TempDir(), "rules.yaml")
+	writeRules := func(pattern string) {
+		t.Helper()
+		data := "specs: [{name: boundary, packages: {include: [app]}, rules: {forbid: [" + pattern + "]}}]"
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeRules("foo")
+	plugin, err := newPlugin(map[string]any{"config": path})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -23,7 +34,15 @@ func TestModulePluginRegistration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(analyzers) != 1 || analyzers[0].Name != "archlint" {
+	if len(analyzers) != 2 || analyzers[0].Name != "archlint" {
 		t.Fatalf("expected the archlint analyzer, got %v", analyzers)
+	}
+	writeRules("bar")
+	updated, err := plugin.BuildAnalyzers()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(updated) != 2 || updated[1].Name == analyzers[1].Name {
+		t.Fatal("changing the rules should change the analyzer cache key")
 	}
 }

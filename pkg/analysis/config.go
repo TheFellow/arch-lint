@@ -29,7 +29,7 @@ func loadConfigCached(startDir, flagPath string) (*config.Config, error) {
 		return cfg, err
 	}
 
-	configPath, err := resolveConfigPath(startDir)
+	configPath, err := FindConfig(startDir)
 	if err != nil {
 		return nil, err
 	}
@@ -43,8 +43,12 @@ func loadConfigCached(startDir, flagPath string) (*config.Config, error) {
 	return cfg, loadErr
 }
 
-func resolveConfigPath(startDir string) (string, error) {
-	current := startDir
+// FindConfig locates the nearest .arch-lint.yml starting at startDir.
+func FindConfig(startDir string) (string, error) {
+	current, err := filepath.Abs(startDir)
+	if err != nil {
+		return "", err
+	}
 	for {
 		candidate := filepath.Join(current, ".arch-lint.yml")
 		if _, err := os.Stat(candidate); err == nil {

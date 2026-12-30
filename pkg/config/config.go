@@ -42,6 +42,11 @@ func Load(path string) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to read config: %w", err)
 	}
+	return Parse(data)
+}
+
+// Parse validates and decodes the architecture rules.
+func Parse(data []byte) (*Config, error) {
 	if err := validateSchema(data); err != nil {
 		return nil, fmt.Errorf("config schema validation failed: %w", err)
 	}
