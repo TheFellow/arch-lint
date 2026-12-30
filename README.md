@@ -152,12 +152,12 @@ The singlechecker supports all standard `go/analysis` flags (`-json`, `-c=N`, `-
 
 ### golangci-lint Module Plugin
 
-arch-lint can be integrated into golangci-lint v2 as a [module plugin](https://golangci-lint.run/plugins/module-plugins/). This compiles arch-lint into a custom golangci-lint build (no fragile `.so` plugins needed).
+arch-lint can be integrated into golangci-lint v2 as a [module plugin](https://golangci-lint.run/docs/plugins/module-plugins/). This compiles arch-lint into a custom golangci-lint build (no fragile `.so` plugins needed).
 
 1. Create a `.custom-gcl.yml` in your project:
 
 ```yaml
-version: v2.0.0
+version: v2.16.0
 plugins:
   - module: "github.com/TheFellow/arch-lint"
     import: "github.com/TheFellow/arch-lint/plugin"
@@ -173,20 +173,18 @@ golangci-lint custom
 3. Configure `.golangci.yml`:
 
 ```yaml
+version: "2"
 linters:
   enable:
     - archlint
-
-linters-settings:
-  custom:
-    archlint:
-      type: module
-      description: Enforces architectural import boundaries
-      settings:
-        config: ".arch-lint.yml"
+  settings:
+    custom:
+      archlint:
+        type: module
+        description: Enforces architectural import boundaries
 ```
 
-4. Run:
+4. Save your architecture rules in `.arch-lint.yml` at the project root and run:
 
 ```bash
 ./custom-gcl run ./...
