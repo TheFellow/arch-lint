@@ -12,6 +12,7 @@ require (
 require github.com/bmatcuk/doublestar/v4 v4.8.1
 
 require (
+	github.com/golangci/plugin-module-register v0.1.2
 	github.com/google/go-cmp v0.7.0
 	github.com/xeipuuv/gojsonschema v1.2.0
 	golang.org/x/tools v0.33.0
