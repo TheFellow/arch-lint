@@ -13,6 +13,17 @@ import (
 	"github.com/bmatcuk/doublestar/v4"
 )
 
+// WithConfig creates an analyzer that uses the given rules for every package.
+func WithConfig(cfg *config.Config) *analysis.Analyzer {
+	return &analysis.Analyzer{
+		Name: Analyzer.Name,
+		Doc:  Analyzer.Doc,
+		Run: func(pass *analysis.Pass) (any, error) {
+			return checkPackage(pass, cfg)
+		},
+	}
+}
+
 var Analyzer = &analysis.Analyzer{
 	Name: "archlint",
 	Doc:  "enforces architectural import boundaries via configurable rules",
@@ -33,6 +44,10 @@ func run(pass *analysis.Pass) (interface{}, error) {
 		return nil, err
 	}
 
+	return checkPackage(pass, cfg)
+}
+
+func checkPackage(pass *analysis.Pass, cfg *config.Config) (any, error) {
 	modulePath := resolveModulePath(pass)
 	currentPkg := strings.TrimPrefix(pass.Pkg.Path(), modulePath+"/")
 
