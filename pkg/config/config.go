@@ -2,6 +2,7 @@ package config
 
 import (
 	_ "embed"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -115,7 +116,7 @@ func validateSchema(data []byte) error {
 			}
 			sb.WriteString(e.String())
 		}
-		return fmt.Errorf(sb.String())
+		return errors.New(sb.String())
 	}
 	return nil
 }
